@@ -17,6 +17,9 @@ namespace CellMemo.Services
             ["Menu.File"] = "File",
             ["Menu.File.NewTab"] = "New Tab",
             ["Menu.File.Open"] = "Open...",
+            ["Menu.File.RecentFiles"] = "Recent Files",
+            ["Menu.File.RecentEmpty"] = "(No recent files)",
+            ["Menu.File.ClearRecent"] = "Clear Recent Files",
             ["Menu.File.Save"] = "Save",
             ["Menu.File.SaveAs"] = "Save As...",
             ["Menu.File.CloseTab"] = "Close Tab",
@@ -27,6 +30,7 @@ namespace CellMemo.Services
             ["Menu.Edit.Redo"] = "Redo",
             ["Menu.Edit.Cut"] = "Cut",
             ["Menu.Edit.Copy"] = "Copy",
+            ["Menu.Edit.CopyMarkdown"] = "Copy as Markdown Table",
             ["Menu.Edit.Paste"] = "Paste",
             ["Menu.Edit.Delete"] = "Clear Contents",
             ["Menu.Edit.InsertRowAbove"] = "Insert Row Above",
@@ -37,7 +41,11 @@ namespace CellMemo.Services
             ["Menu.Edit.DeleteCol"] = "Delete Column",
             ["Menu.Edit.RowHeight"] = "Row Height...",
             ["Menu.Edit.ColWidth"] = "Column Width...",
+            ["Menu.Edit.SortAsc"] = "Sort Ascending (A → Z)",
+            ["Menu.Edit.SortDesc"] = "Sort Descending (Z → A)",
             ["Menu.Edit.Find"] = "Find & Replace...",
+            ["Menu.Edit.FindOnly"] = "Find...",
+            ["Menu.Edit.Replace"] = "Replace...",
 
             ["Menu.View"] = "View",
             ["Menu.View.ZoomIn"] = "Zoom In",
@@ -92,6 +100,7 @@ namespace CellMemo.Services
             ["Dialog.RowHeight.Title"] = "Row Height",
             ["Dialog.ColWidth.Title"] = "Column Width",
             ["Dialog.Size.Pixel"] = "Height / Width in pixels (px):",
+            ["FormulaBar.Placeholder"] = "Enter value or formula (e.g. =SUM(A1:A5))",
         };
 
         private readonly Dictionary<string, string> _ja = new()
@@ -99,6 +108,9 @@ namespace CellMemo.Services
             ["Menu.File"] = "ファイル",
             ["Menu.File.NewTab"] = "新しいタブ",
             ["Menu.File.Open"] = "開く...",
+            ["Menu.File.RecentFiles"] = "最近使ったファイル",
+            ["Menu.File.RecentEmpty"] = "(履歴なし)",
+            ["Menu.File.ClearRecent"] = "履歴をクリア",
             ["Menu.File.Save"] = "保存",
             ["Menu.File.SaveAs"] = "名前を付けて保存...",
             ["Menu.File.CloseTab"] = "タブを閉じる",
@@ -109,6 +121,7 @@ namespace CellMemo.Services
             ["Menu.Edit.Redo"] = "やり直し",
             ["Menu.Edit.Cut"] = "切り取り",
             ["Menu.Edit.Copy"] = "コピー",
+            ["Menu.Edit.CopyMarkdown"] = "Markdown表としてコピー",
             ["Menu.Edit.Paste"] = "貼り付け",
             ["Menu.Edit.Delete"] = "セルの内容を消去",
             ["Menu.Edit.InsertRowAbove"] = "上に行を挿入",
@@ -119,7 +132,11 @@ namespace CellMemo.Services
             ["Menu.Edit.DeleteCol"] = "列を削除",
             ["Menu.Edit.RowHeight"] = "行の高さ...",
             ["Menu.Edit.ColWidth"] = "列の幅...",
+            ["Menu.Edit.SortAsc"] = "昇順で並べ替え (A → Z)",
+            ["Menu.Edit.SortDesc"] = "降順で並べ替え (Z → A)",
             ["Menu.Edit.Find"] = "検索と置換...",
+            ["Menu.Edit.FindOnly"] = "検索...",
+            ["Menu.Edit.Replace"] = "置換...",
 
             ["Menu.View"] = "表示",
             ["Menu.View.ZoomIn"] = "拡大",
@@ -174,6 +191,7 @@ namespace CellMemo.Services
             ["Dialog.RowHeight.Title"] = "行の高さ",
             ["Dialog.ColWidth.Title"] = "列の幅",
             ["Dialog.Size.Pixel"] = "サイズ (ピクセル / px):",
+            ["FormulaBar.Placeholder"] = "値または数式を入力 (例: =SUM(A1:A5))",
         };
 
         public void SetLanguage(string lang)

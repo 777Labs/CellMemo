@@ -82,7 +82,7 @@ namespace CellMemo.UI.Dialogs
             // 5. 既定の文字コード
             Controls.Add(CreateLabel(_loc.Get("Settings.DefaultEncoding"), labelX, curY));
             _cmbDefaultEncoding = new ComboBox { Location = new Point(controlX, curY), Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbDefaultEncoding.Items.AddRange(new object[] { "UTF-8", "UTF-8 BOM", "Shift_JIS" });
+            _cmbDefaultEncoding.Items.AddRange(new object[] { "UTF-8", "UTF-8 BOM", "Shift_JIS", "UTF-16 LE", "UTF-16 BE" });
             _cmbDefaultEncoding.SelectedItem = _settings.DefaultEncoding;
             if (_cmbDefaultEncoding.SelectedIndex < 0) _cmbDefaultEncoding.SelectedIndex = 0;
             Controls.Add(_cmbDefaultEncoding);

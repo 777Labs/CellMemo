@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace CellMemo.Models
@@ -22,6 +23,8 @@ namespace CellMemo.Models
         public string DefaultLineEnding { get; set; } = "CRLF";
         public bool SaveFormulasAsRawText { get; set; } = true;
         public bool AutoSaveSession { get; set; } = true;
+        public bool ShowFormulaBar { get; set; } = true;
+        public List<string> RecentFiles { get; set; } = new();
         public WindowBoundsConfig WindowBounds { get; set; } = new();
     }
 }

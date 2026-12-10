@@ -10,7 +10,7 @@ pushd "%~dp0"
 :: ============================================================================
 set "APP_NAME=CellMemo"
 set "APP_ID_NAME=CellMemo"
-set "APP_VERSION=1.0.0"
+set "APP_VERSION=1.1.0"
 set "SLN_PATH=CellMemo.sln"
 set "CSPROJ_PATH=src\CellMemo\CellMemo.csproj"
 set "EXE_NAME=CellMemo.exe"
@@ -44,9 +44,10 @@ echo [2/6] Running Release build and unit tests...
 dotnet test "%SLN_PATH%" -c Release --verbosity minimal
 if errorlevel 1 goto :fail_step
 
-:: [3/6] Clean publish\ and publish Release win-x64 (framework-expanded)
+:: [3/6] Clean publish\ & dist\ and publish Release win-x64 (framework-expanded)
 echo [3/6] Publishing Release win-x64 (self-contained=%SELF_CONTAINED%)...
 if exist "publish" rmdir /s /q "publish"
+if exist "dist" rmdir /s /q "dist"
 dotnet publish "%CSPROJ_PATH%" -c Release -r win-x64 --self-contained %SELF_CONTAINED% -p:PublishSingleFile=false -o "publish"
 if errorlevel 1 goto :fail_step
 

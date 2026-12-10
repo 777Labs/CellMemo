@@ -21,6 +21,8 @@ namespace CellMemo.UI.Controls
         private bool _isEditing = false;
         private CellAddress _editingAddress = CellAddress.Empty;
 
+        public bool IsEditing => _isEditing;
+
         // ズーム & フォント
         private float _zoom = 1.0f; // 100%
         private const float MinZoom = 0.2f;
@@ -61,6 +63,7 @@ namespace CellMemo.UI.Controls
         private int _resizeStartPos = 0;
         private int _resizeStartSize = 0;
         private int _resizeCurrentSize = 0;
+        private int? _resizeOriginalCustomSize = null;
         private Point _resizeMousePos = Point.Empty;
 
         // フィルハンドルドラッグ状態
@@ -81,7 +84,9 @@ namespace CellMemo.UI.Controls
         public event EventHandler<int>? ZoomChanged;
         public event EventHandler? CutRequested;
         public event EventHandler? CopyRequested;
+        public event EventHandler? CopyMarkdownRequested;
         public event EventHandler? PasteRequested;
+        public event EventHandler<bool>? SortRequested;
 
         public VirtualGridControl(ThemePalette theme)
         {
@@ -271,10 +276,7 @@ namespace CellMemo.UI.Controls
             int startRow = (CurrentSelectionType == GridSelectionType.Rows) ? r1 : _activeCell.Row;
             int endRow = (CurrentSelectionType == GridSelectionType.Rows) ? r2 : _activeCell.Row;
 
-            for (int r = endRow; r >= startRow; r--)
-            {
-                _doc.DeleteRow(r);
-            }
+            _doc.DeleteRowsRange(startRow, endRow);
             int newActiveRow = Math.Clamp(startRow, 1, _doc.DisplayRows);
             if (CurrentSelectionType == GridSelectionType.Rows)
             {
@@ -330,10 +332,7 @@ namespace CellMemo.UI.Controls
             int startCol = (CurrentSelectionType == GridSelectionType.Columns) ? c1 : _activeCell.Col;
             int endCol = (CurrentSelectionType == GridSelectionType.Columns) ? c2 : _activeCell.Col;
 
-            for (int c = endCol; c >= startCol; c--)
-            {
-                _doc.DeleteColumn(c);
-            }
+            _doc.DeleteColumnsRange(startCol, endCol);
             int newActiveCol = Math.Clamp(startCol, 1, _doc.DisplayCols);
             if (CurrentSelectionType == GridSelectionType.Columns)
             {
@@ -531,9 +530,12 @@ namespace CellMemo.UI.Controls
                     var cell = _doc.GetCell(new CellAddress(rItem.row, cItem.col));
                     if (cell != null && !string.IsNullOrEmpty(cell.EvaluatedText))
                     {
-                        var textRect = new Rectangle(cellRect.X + 4, cellRect.Y + 2, cellRect.Width - 8, cellRect.Height - 4);
+                        var textRect = new Rectangle(cellRect.X + 4, cellRect.Y + 2, Math.Max(0, cellRect.Width - 8), Math.Max(0, cellRect.Height - 4));
                         var align = cell.NumericValue.HasValue ? TextFormatFlags.Right : TextFormatFlags.Left;
-                        var flags = align | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+                        bool hasNewline = cell.EvaluatedText.IndexOfAny(new[] { '\r', '\n' }) >= 0;
+                        var flags = hasNewline
+                            ? (align | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis)
+                            : (align | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
                         var font = _zoomedCellFont ?? _theme.DefaultFont;
                         Color textColor = cell.HasError ? Color.Red : _theme.TextColor;
                         TextRenderer.DrawText(g, cell.EvaluatedText, font, textRect, textColor, flags);
@@ -839,6 +841,10 @@ namespace CellMemo.UI.Controls
             {
                 initialText = initialChar.HasValue ? initialChar.Value.ToString() : string.Empty;
             }
+            else
+            {
+                initialText = initialText.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", Environment.NewLine);
+            }
 
             _editBox.Bounds = new Rectangle(bounds.Value.X + 2, bounds.Value.Y + 2, bounds.Value.Width - 4, bounds.Value.Height - 4);
             _editBox.Text = initialText;
@@ -854,7 +860,21 @@ namespace CellMemo.UI.Controls
 
             if (commit && _doc != null && _editingAddress.IsValid)
             {
-                _doc.SetCell(_editingAddress, _editBox.Text);
+                string committedText = _editBox.Text;
+                _doc.SetCell(_editingAddress, committedText);
+
+                if (committedText.Contains('\n'))
+                {
+                    int lineCount = committedText.Split('\n').Length;
+                    int neededHeight = Math.Clamp(lineCount * BaseDefaultRowHeight + 6, BaseDefaultRowHeight, 500);
+                    int currentHeight = _doc.CustomRowHeights.TryGetValue(_editingAddress.Row, out int curH)
+                        ? curH
+                        : BaseDefaultRowHeight;
+                    if (neededHeight > currentHeight)
+                    {
+                        _doc.CustomRowHeights[_editingAddress.Row] = neededHeight;
+                    }
+                }
             }
 
             _isEditing = false;
@@ -866,6 +886,19 @@ namespace CellMemo.UI.Controls
             _formulaRefLength = 0;
             Focus();
             Invalidate();
+        }
+
+        public void HandleInlineEditUndo()
+        {
+            if (!_isEditing) return;
+            if (_editBox.CanUndo)
+            {
+                _editBox.Undo();
+            }
+            else
+            {
+                EndEdit(commit: false);
+            }
         }
 
         private void InsertOrReplaceFormulaReference(string refText)
@@ -948,8 +981,8 @@ namespace CellMemo.UI.Controls
                 {
                     // Alt+Enter: セル内改行
                     int pos = _editBox.SelectionStart;
-                    _editBox.Text = _editBox.Text.Insert(pos, "\n");
-                    _editBox.SelectionStart = pos + 1;
+                    _editBox.Text = _editBox.Text.Insert(pos, Environment.NewLine);
+                    _editBox.SelectionStart = pos + Environment.NewLine.Length;
                     e.Handled = true;
                     e.SuppressKeyPress = true;
                 }
@@ -1070,15 +1103,21 @@ namespace CellMemo.UI.Controls
                 return;
             }
 
-            // 文字直接入力で上書き編集開始
-            if (!e.Control && !e.Alt && e.KeyValue >= 32 && e.KeyValue <= 126)
+            // IME（日本語全角入力）開始時にも即座にインライン編集へ移行
+            if (e.KeyCode == Keys.ProcessKey && !e.Control && !e.Alt)
             {
-                char c = (char)e.KeyValue;
-                if (!char.IsControl(c))
-                {
-                    BeginEdit(overwrite: true, c);
-                    e.Handled = true;
-                }
+                BeginEdit(overwrite: true, initialChar: null);
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (!_isEditing && (ModifierKeys & (Keys.Control | Keys.Alt)) == 0 && !char.IsControl(e.KeyChar))
+            {
+                BeginEdit(overwrite: true, e.KeyChar);
+                e.Handled = true;
             }
         }
 
@@ -1215,6 +1254,9 @@ namespace CellMemo.UI.Controls
                     _resizeStartPos = (mode == ResizeMode.Column) ? e.X : e.Y;
                     _resizeStartSize = (mode == ResizeMode.Column) ? GetColWidth(idx) : GetRowHeight(idx);
                     _resizeCurrentSize = (int)Math.Round(_resizeStartSize / _zoom);
+                    _resizeOriginalCustomSize = (mode == ResizeMode.Column)
+                        ? (_doc != null && _doc.CustomColumnWidths.TryGetValue(idx, out int cw) ? cw : null)
+                        : (_doc != null && _doc.CustomRowHeights.TryGetValue(idx, out int rh) ? rh : null);
                     _resizeMousePos = e.Location;
                     Capture = true;
                     Invalidate();
@@ -1437,7 +1479,19 @@ namespace CellMemo.UI.Controls
 
             if (_resizeMode != ResizeMode.None)
             {
+                if (_doc != null)
+                {
+                    if (_resizeMode == ResizeMode.Column)
+                    {
+                        _doc.RecordColumnResize(_resizeIndex, _resizeOriginalCustomSize, _resizeCurrentSize);
+                    }
+                    else
+                    {
+                        _doc.RecordRowResize(_resizeIndex, _resizeOriginalCustomSize, _resizeCurrentSize);
+                    }
+                }
                 _resizeMode = ResizeMode.None;
+                _resizeOriginalCustomSize = null;
                 Cursor = Cursors.Default;
                 Invalidate();
             }
@@ -1555,7 +1609,7 @@ namespace CellMemo.UI.Controls
                 }
             }
 
-            _doc.CustomColumnWidths[col] = maxWidth;
+            _doc.SetColumnWidths(new Dictionary<int, int> { [col] = maxWidth }, "AutoFit Column");
             Invalidate();
         }
 
@@ -1713,18 +1767,19 @@ namespace CellMemo.UI.Controls
             if (_doc == null) return;
             var (start, end) = GetNormalizedSelection();
             int targetRow = _activeCell.IsValid ? _activeCell.Row : start.Row;
-            int currentPx = _doc.CustomRowHeights.TryGetValue(targetRow, out int h) ? h : 24;
+            int currentPx = _doc.CustomRowHeights.TryGetValue(targetRow, out int h) ? h : BaseDefaultRowHeight;
 
             var loc = Services.LocalizationService.Instance;
             using var dlg = new Dialogs.SizeInputDialog(loc.Get("Dialog.RowHeight.Title"), currentPx, _theme, minVal: 10, maxVal: 500);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
             {
                 int newHeight = dlg.Value;
+                var heights = new Dictionary<int, int>();
                 for (int r = start.Row; r <= end.Row; r++)
                 {
-                    _doc.CustomRowHeights[r] = newHeight;
+                    heights[r] = newHeight;
                 }
-                _doc.IsDirty = true;
+                _doc.SetRowHeights(heights, "Row Height");
                 Invalidate();
             }
         }
@@ -1734,20 +1789,55 @@ namespace CellMemo.UI.Controls
             if (_doc == null) return;
             var (start, end) = GetNormalizedSelection();
             int targetCol = _activeCell.IsValid ? _activeCell.Col : start.Col;
-            int currentPx = _doc.CustomColumnWidths.TryGetValue(targetCol, out int w) ? w : 80;
+            int currentPx = _doc.CustomColumnWidths.TryGetValue(targetCol, out int w) ? w : BaseDefaultColWidth;
 
             var loc = Services.LocalizationService.Instance;
             using var dlg = new Dialogs.SizeInputDialog(loc.Get("Dialog.ColWidth.Title"), currentPx, _theme, minVal: 15, maxVal: 1000);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
             {
                 int newWidth = dlg.Value;
+                var widths = new Dictionary<int, int>();
                 for (int c = start.Col; c <= end.Col; c++)
                 {
-                    _doc.CustomColumnWidths[c] = newWidth;
+                    widths[c] = newWidth;
                 }
-                _doc.IsDirty = true;
+                _doc.SetColumnWidths(widths, "Column Width");
                 Invalidate();
             }
+        }
+
+        public void SortSelectedByActiveColumn(bool ascending)
+        {
+            if (_doc == null) return;
+            EndEdit(commit: true);
+
+            var (selStart, selEnd) = GetNormalizedSelection();
+            var (maxR, maxC) = _doc.GetDimensions();
+            if (maxR <= 1 && selStart.Row == selEnd.Row) return;
+
+            int sortCol = Math.Clamp(_activeCell.Col, 1, Math.Max(1, maxC));
+
+            if (CurrentSelectionType == GridSelectionType.Cells && selEnd.Row > selStart.Row)
+            {
+                int c1 = (selEnd.Col > selStart.Col) ? selStart.Col : 1;
+                int c2 = (selEnd.Col > selStart.Col) ? selEnd.Col : Math.Max(sortCol, maxC);
+                _doc.SortByColumn(sortCol, selStart.Row, selEnd.Row, c1, c2, ascending);
+            }
+            else if (CurrentSelectionType == GridSelectionType.Rows && selEnd.Row > selStart.Row)
+            {
+                _doc.SortByColumn(sortCol, selStart.Row, selEnd.Row, 1, Math.Max(sortCol, maxC), ascending);
+            }
+            else
+            {
+                if (CurrentSelectionType == GridSelectionType.Columns)
+                {
+                    sortCol = Math.Clamp(_activeCell.Col, selStart.Col, selEnd.Col);
+                }
+                int r1 = (FreezeTopRow && maxR >= 2) ? 2 : 1;
+                int r2 = Math.Max(r1, maxR);
+                _doc.SortByColumn(sortCol, r1, r2, 1, Math.Max(sortCol, maxC), ascending);
+            }
+            Invalidate();
         }
 
         private static ToolStripMenuItem CreateMenuItem(string text, string? shortcut, EventHandler onClick)
@@ -1780,6 +1870,7 @@ namespace CellMemo.UI.Controls
             // クリップボード系
             menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.Cut"), "Ctrl+X", (s, e) => CutRequested?.Invoke(this, EventArgs.Empty)));
             menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.Copy"), "Ctrl+C", (s, e) => CopyRequested?.Invoke(this, EventArgs.Empty)));
+            menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.CopyMarkdown"), "Ctrl+Shift+C", (s, e) => CopyMarkdownRequested?.Invoke(this, EventArgs.Empty)));
             menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.Paste"), "Ctrl+V", (s, e) => PasteRequested?.Invoke(this, EventArgs.Empty)));
             menu.Items.Add(new ToolStripSeparator());
 
@@ -1800,6 +1891,9 @@ namespace CellMemo.UI.Controls
                 menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.DeleteCol"), null, (s, e) => DeleteSelectedColumns()));
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.ColWidth"), null, (s, e) => PromptSetColumnWidth()));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.SortAsc"), null, (s, e) => SortRequested?.Invoke(this, true)));
+                menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.SortDesc"), null, (s, e) => SortRequested?.Invoke(this, false)));
             }
             else
             {
@@ -1814,6 +1908,9 @@ namespace CellMemo.UI.Controls
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.RowHeight"), null, (s, e) => PromptSetRowHeight()));
                 menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.ColWidth"), null, (s, e) => PromptSetColumnWidth()));
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.SortAsc"), null, (s, e) => SortRequested?.Invoke(this, true)));
+                menu.Items.Add(CreateMenuItem(loc.Get("Menu.Edit.SortDesc"), null, (s, e) => SortRequested?.Invoke(this, false)));
             }
 
             menu.Items.Add(new ToolStripSeparator());
@@ -1875,6 +1972,12 @@ namespace CellMemo.UI.Controls
         {
             const int WM_NCHITTEST = 0x0084;
             const int HTTRANSPARENT = -1;
+            const int WM_IME_STARTCOMPOSITION = 0x010D;
+
+            if (m.Msg == WM_IME_STARTCOMPOSITION && !_isEditing)
+            {
+                BeginEdit(overwrite: true, initialChar: null);
+            }
 
             if (m.Msg == WM_NCHITTEST)
             {

@@ -349,5 +349,170 @@ namespace CellMemo.Tests
                 }
             }
         }
+
+        [Fact]
+        public void UndoRedo_FiresDocumentChanged_ImmediatelyWithoutSelectionChange()
+        {
+            var theme = new ThemePalette(isDark: false, "Yu Gothic UI", 10.0f);
+            using var grid = new UI.Controls.VirtualGridControl(theme);
+            var doc = new SheetDocument();
+            grid.SetDocument(doc);
+
+            var addr = new CellAddress(1, 1);
+            doc.SetCell(addr, "Before");
+            doc.SetCell(addr, "After");
+
+            int changedCount = 0;
+            doc.DocumentChanged += (_, _) => changedCount++;
+
+            // 選択セルを変更せずに Undo を実行しても即座に DocumentChanged が発火すること
+            doc.UndoRedo.Undo(doc);
+            Assert.Equal("Before", doc.GetCellText(addr));
+            Assert.Equal(1, changedCount);
+
+            // Redo でも即座に DocumentChanged が発火すること
+            doc.UndoRedo.Redo(doc);
+            Assert.Equal("After", doc.GetCellText(addr));
+            Assert.Equal(2, changedCount);
+
+            // 行挿入の Undo / Redo でも同様に DocumentChanged が発火すること
+            doc.InsertRow(1);
+            Assert.Equal(3, changedCount);
+
+            doc.UndoRedo.Undo(doc);
+            Assert.Equal(4, changedCount);
+
+            doc.UndoRedo.Redo(doc);
+            Assert.Equal(5, changedCount);
+        }
+
+        [Fact]
+        public void DimensionChange_UndoRedo_Works()
+        {
+            var doc = new SheetDocument();
+            doc.SetColumnWidths(new Dictionary<int, int> { [1] = 150, [2] = 200 });
+            Assert.Equal(150, doc.CustomColumnWidths[1]);
+            Assert.Equal(200, doc.CustomColumnWidths[2]);
+            Assert.True(doc.IsDirty);
+
+            doc.UndoRedo.Undo(doc);
+            Assert.False(doc.CustomColumnWidths.ContainsKey(1));
+            Assert.False(doc.CustomColumnWidths.ContainsKey(2));
+
+            doc.UndoRedo.Redo(doc);
+            Assert.Equal(150, doc.CustomColumnWidths[1]);
+            Assert.Equal(200, doc.CustomColumnWidths[2]);
+
+            doc.RecordRowResize(3, oldHeight: null, newHeight: 48);
+            Assert.Equal(48, doc.CustomRowHeights[3]);
+
+            doc.UndoRedo.Undo(doc);
+            Assert.False(doc.CustomRowHeights.ContainsKey(3));
+
+            doc.UndoRedo.Redo(doc);
+            Assert.Equal(48, doc.CustomRowHeights[3]);
+        }
+
+        [Fact]
+        public void DeleteRowsAndColumnsRange_SingleStepUndo_Works()
+        {
+            var doc = new SheetDocument();
+            doc.SetCell(new CellAddress(1, 1), "R1C1");
+            doc.SetCell(new CellAddress(2, 1), "R2C1");
+            doc.SetCell(new CellAddress(3, 1), "R3C1");
+            doc.SetCell(new CellAddress(4, 1), "R4C1");
+
+            // 2行目と3行目を一括削除 -> 1回のUndoで2行とも戻ること
+            doc.DeleteRowsRange(2, 3);
+            Assert.Equal("R1C1", doc.GetCellText(new CellAddress(1, 1)));
+            Assert.Equal("R4C1", doc.GetCellText(new CellAddress(2, 1)));
+            Assert.Empty(doc.GetCellText(new CellAddress(3, 1)));
+
+            doc.UndoRedo.Undo(doc);
+            Assert.Equal("R2C1", doc.GetCellText(new CellAddress(2, 1)));
+            Assert.Equal("R3C1", doc.GetCellText(new CellAddress(3, 1)));
+            Assert.Equal("R4C1", doc.GetCellText(new CellAddress(4, 1)));
+
+            // 複数列の一括削除も1回のUndoで戻ること
+            doc.SetCell(new CellAddress(1, 2), "R1C2");
+            doc.SetCell(new CellAddress(1, 3), "R1C3");
+            doc.SetCell(new CellAddress(1, 4), "R1C4");
+
+            doc.DeleteColumnsRange(2, 3);
+            Assert.Equal("R1C4", doc.GetCellText(new CellAddress(1, 2)));
+
+            doc.UndoRedo.Undo(doc);
+            Assert.Equal("R1C2", doc.GetCellText(new CellAddress(1, 2)));
+            Assert.Equal("R1C3", doc.GetCellText(new CellAddress(1, 3)));
+            Assert.Equal("R1C4", doc.GetCellText(new CellAddress(1, 4)));
+        }
+
+        [Fact]
+        public void SortByColumn_NumericAndEmptyHandling_AndUndo_Works()
+        {
+            var doc = new SheetDocument();
+            doc.SetCell(new CellAddress(1, 1), "10");
+            doc.SetCell(new CellAddress(1, 2), "Ten");
+            doc.SetCell(new CellAddress(2, 1), "2");
+            doc.SetCell(new CellAddress(2, 2), "Two");
+            doc.SetCell(new CellAddress(3, 1), "");
+            doc.SetCell(new CellAddress(3, 2), "EmptyRow");
+            doc.SetCell(new CellAddress(4, 1), "100");
+            doc.SetCell(new CellAddress(4, 2), "Hundred");
+
+            // 昇順ソート: 2 -> 10 -> 100 -> 空セル(末尾)
+            doc.SortByColumn(1, 1, 4, 1, 2, ascending: true);
+            Assert.Equal("2", doc.GetCellText(new CellAddress(1, 1)));
+            Assert.Equal("Two", doc.GetCellText(new CellAddress(1, 2)));
+            Assert.Equal("10", doc.GetCellText(new CellAddress(2, 1)));
+            Assert.Equal("Ten", doc.GetCellText(new CellAddress(2, 2)));
+            Assert.Equal("100", doc.GetCellText(new CellAddress(3, 1)));
+            Assert.Equal("Hundred", doc.GetCellText(new CellAddress(3, 2)));
+            Assert.Empty(doc.GetCellText(new CellAddress(4, 1)));
+            Assert.Equal("EmptyRow", doc.GetCellText(new CellAddress(4, 2)));
+
+            // 降順ソート: 100 -> 10 -> 2 -> 空セル(末尾維持)
+            doc.SortByColumn(1, 1, 4, 1, 2, ascending: false);
+            Assert.Equal("100", doc.GetCellText(new CellAddress(1, 1)));
+            Assert.Equal("10", doc.GetCellText(new CellAddress(2, 1)));
+            Assert.Equal("2", doc.GetCellText(new CellAddress(3, 1)));
+            Assert.Empty(doc.GetCellText(new CellAddress(4, 1)));
+
+            // 1回のUndoで昇順ソート直後の状態に戻る
+            doc.UndoRedo.Undo(doc);
+            Assert.Equal("2", doc.GetCellText(new CellAddress(1, 1)));
+            Assert.Equal("10", doc.GetCellText(new CellAddress(2, 1)));
+            Assert.Equal("100", doc.GetCellText(new CellAddress(3, 1)));
+        }
+
+        [Fact]
+        public void FormatAsMarkdownTable_EscapesPipesAndNewlines_Works()
+        {
+            var doc = new SheetDocument();
+            doc.SetCell(new CellAddress(1, 1), "Name");
+            doc.SetCell(new CellAddress(1, 2), "Memo");
+            doc.SetCell(new CellAddress(2, 1), "A|B");
+            doc.SetCell(new CellAddress(2, 2), "Line1\nLine2");
+
+            string md = CsvTsvSerializer.FormatAsMarkdownTable(doc, new CellAddress(1, 1), new CellAddress(2, 2));
+            string[] lines = md.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+
+            Assert.Equal(3, lines.Length);
+            Assert.Equal("| Name | Memo |", lines[0]);
+            Assert.Equal("| --- | --- |", lines[1]);
+            Assert.Equal(@"| A\|B | Line1<br>Line2 |", lines[2]);
+        }
+
+        [Fact]
+        public void FormulaBarControl_UpdatesAndCommits_Works()
+        {
+            var theme = new ThemePalette(isDark: false, "Yu Gothic UI", 10.0f);
+            using var bar = new UI.Controls.FormulaBarControl(theme);
+            bar.UpdateCellInfo("B3", "=SUM(A1:A2)");
+
+            var tb = bar.Controls.OfType<TextBox>().FirstOrDefault();
+            Assert.NotNull(tb);
+            Assert.Equal("=SUM(A1:A2)", tb!.Text);
+        }
     }
 }

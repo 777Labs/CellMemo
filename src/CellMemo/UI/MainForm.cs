@@ -21,15 +21,18 @@ namespace CellMemo.UI
         private ThemePalette _theme;
         private readonly List<SheetDocument> _tabs = new();
         private int _currentTabIndex = 0;
+        private SheetDocument? _subscribedDoc;
 
         // UI コントロール群
         private readonly TitleTabBarControl _titleBar;
         private readonly ModernMenuBarControl _menuBar;
+        private readonly FormulaBarControl _formulaBar;
         private readonly VirtualGridControl _grid;
         private readonly StatusBarControl _statusBar;
         private readonly FindReplaceBar _findReplaceBar;
 
         // メニュー項目参照 (動的有効/無効化用)
+        private ToolStripMenuItem _menuRecentFiles = null!;
         private ToolStripMenuItem _menuItemUndo = null!;
         private ToolStripMenuItem _menuItemRedo = null!;
         private ToolStripMenuItem _menuItemCut = null!;
@@ -44,6 +47,9 @@ namespace CellMemo.UI
         private ToolStripMenuItem _menuItemDeleteCol = null!;
         private ToolStripMenuItem _menuItemRowHeight = null!;
         private ToolStripMenuItem _menuItemColWidth = null!;
+        private ToolStripMenuItem _menuItemSortAsc = null!;
+        private ToolStripMenuItem _menuItemSortDesc = null!;
+        private ToolStripMenuItem _menuItemShowFormulaBar = null!;
 
         public MainForm(SettingsService settingsService)
         {
@@ -59,6 +65,7 @@ namespace CellMemo.UI
             // コントロールの初期化（Bounds設定より前に行う）
             _titleBar = new TitleTabBarControl(_theme);
             _menuBar = new ModernMenuBarControl(_theme);
+            _formulaBar = new FormulaBarControl(_theme) { Visible = settings.ShowFormulaBar };
             _grid = new VirtualGridControl(_theme);
             _statusBar = new StatusBarControl(_theme);
             _findReplaceBar = new FindReplaceBar(_theme) { Visible = false };
@@ -69,6 +76,7 @@ namespace CellMemo.UI
             MinimumSize = new Size(680, 440);
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = true;
+            AllowDrop = true;
             SetStyle(ControlStyles.ResizeRedraw, true);
 
             // ウィンドウサイズ復元（画面外防止クランプ）
@@ -88,6 +96,7 @@ namespace CellMemo.UI
             Controls.Add(_findReplaceBar);
             Controls.Add(_grid);
             Controls.Add(_statusBar);
+            Controls.Add(_formulaBar);
             Controls.Add(_menuBar);
             Controls.Add(_titleBar);
 
@@ -107,21 +116,47 @@ namespace CellMemo.UI
             _titleBar.TabCloseRequested += (s, idx) => CloseTab(idx);
             _titleBar.NewTabRequested += (s, e) => AddNewTab();
             _titleBar.TabTitleDoubleClicked += (s, idx) => RenameTabPrompt(idx);
+            _titleBar.TabReordered += (s, move) => ReorderTab(move.fromIndex, move.toIndex);
 
             // メニューバーイベント
             SetupMenuItems();
+            _menuBar.FileMenu.DropDownOpening += (s, e) => PopulateRecentFilesMenu();
+            _menuBar.EditMenu.DropDownOpening += (s, e) => UpdateEditMenuState();
             _menuBar.SettingsClicked += (s, e) => OpenSettingsDialog();
+
+            // 数式バーイベント
+            _formulaBar.FormulaCommitted += (s, text) =>
+            {
+                if (CurrentDocument != null)
+                {
+                    if (_grid.IsEditing) _grid.EndEdit(commit: false);
+                    CurrentDocument.SetCell(_grid.ActiveCell, text);
+                    _grid.Focus();
+                }
+            };
+            _formulaBar.FormulaCancelled += (s, e) =>
+            {
+                UpdateFormulaBar();
+                _grid.Focus();
+            };
 
             // グリッドイベント
             _grid.CutRequested += (s, e) => DoCut();
             _grid.CopyRequested += (s, e) => DoCopy();
+            _grid.CopyMarkdownRequested += (s, e) => DoCopyMarkdown();
             _grid.PasteRequested += (s, e) => DoPaste();
+            _grid.SortRequested += (s, asc) => _grid.SortSelectedByActiveColumn(asc);
             _grid.ActiveCellChanged += (s, addr) =>
             {
                 _statusBar.UpdatePosition(addr);
                 UpdateStatusStats();
+                UpdateFormulaBar();
             };
-            _grid.SelectionChanged += (s, e) => UpdateStatusStats();
+            _grid.SelectionChanged += (s, e) =>
+            {
+                UpdateStatusStats();
+                UpdateFormulaBar();
+            };
             _grid.ZoomChanged += (s, zoom) => _statusBar.UpdateZoom(zoom);
 
             // ステータスバーイベント
@@ -179,7 +214,7 @@ namespace CellMemo.UI
 
         private void UpdateLayoutPositions()
         {
-            if (_titleBar == null || _menuBar == null || _grid == null || _statusBar == null || _findReplaceBar == null)
+            if (_titleBar == null || _menuBar == null || _formulaBar == null || _grid == null || _statusBar == null || _findReplaceBar == null)
                 return;
 
             int pad = WindowState == FormWindowState.Maximized ? 8 : 0;
@@ -192,18 +227,25 @@ namespace CellMemo.UI
             // Zone 2: Menu Bar (32px)
             _menuBar.Bounds = new Rectangle(pad, pad + 40, w, 32);
 
+            // Formula Bar (28px, optional)
+            int formulaH = _formulaBar.Visible ? 28 : 0;
+            if (_formulaBar.Visible)
+            {
+                _formulaBar.Bounds = new Rectangle(pad, pad + 72, w, 28);
+            }
+
             // Zone 4: Status Bar (28px)
-            _statusBar.Bounds = new Rectangle(pad, pad + Math.Max(72, h - 28), w, 28);
+            _statusBar.Bounds = new Rectangle(pad, pad + Math.Max(72 + formulaH, h - 28), w, 28);
 
             // Zone 3: Grid (Variable)
-            int gridY = pad + 72;
-            int gridH = Math.Max(0, h - 28 - 72);
+            int gridY = pad + 72 + formulaH;
+            int gridH = Math.Max(0, h - 28 - 72 - formulaH);
             _grid.Bounds = new Rectangle(pad, gridY, w, gridH);
 
             // Find & Replace Bar
             if (_findReplaceBar.Visible)
             {
-                _findReplaceBar.Location = new Point(Math.Max(10, pad + w - _findReplaceBar.Width - 20), pad + 80);
+                _findReplaceBar.Location = new Point(Math.Max(10, pad + w - _findReplaceBar.Width - 20), pad + 80 + formulaH);
             }
         }
 
@@ -217,9 +259,16 @@ namespace CellMemo.UI
         {
             var loc = _loc;
 
+            _menuBar.FileMenu.DropDownItems.Clear();
+            _menuBar.EditMenu.DropDownItems.Clear();
+            _menuBar.ViewMenu.DropDownItems.Clear();
+            _menuBar.FormulasMenu.DropDownItems.Clear();
+
             // File メニュー
             AddMenuItem(_menuBar.FileMenu, loc.Get("Menu.File.NewTab"), Keys.Control | Keys.N, (s, e) => AddNewTab());
             AddMenuItem(_menuBar.FileMenu, loc.Get("Menu.File.Open"), Keys.Control | Keys.O, async (s, e) => await OpenFileDialogAsync());
+            _menuRecentFiles = new ToolStripMenuItem(loc.Get("Menu.File.RecentFiles"));
+            _menuBar.FileMenu.DropDownItems.Add(_menuRecentFiles);
             AddMenuItem(_menuBar.FileMenu, loc.Get("Menu.File.Save"), Keys.Control | Keys.S, async (s, e) => await SaveCurrentTabAsync(saveAs: false));
             AddMenuItem(_menuBar.FileMenu, loc.Get("Menu.File.SaveAs"), Keys.Control | Keys.Shift | Keys.S, async (s, e) => await SaveCurrentTabAsync(saveAs: true));
             _menuBar.FileMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -227,11 +276,18 @@ namespace CellMemo.UI
             AddMenuItem(_menuBar.FileMenu, loc.Get("Menu.File.Exit"), Keys.Alt | Keys.F4, (s, e) => Close());
 
             // Edit メニュー
-            _menuItemUndo = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Undo"), Keys.Control | Keys.Z, (s, e) => CurrentDocument?.UndoRedo.Undo(CurrentDocument));
-            _menuItemRedo = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Redo"), Keys.Control | Keys.Y, (s, e) => CurrentDocument?.UndoRedo.Redo(CurrentDocument));
+            _menuItemUndo = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Undo"), Keys.None, (s, e) => PerformUndo());
+            _menuItemUndo.ShortcutKeyDisplayString = "Ctrl+Z";
+            _menuItemUndo.ShowShortcutKeys = true;
+            _menuItemRedo = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Redo"), Keys.None, (s, e) => PerformRedo());
+            _menuItemRedo.ShortcutKeyDisplayString = "Ctrl+Y";
+            _menuItemRedo.ShowShortcutKeys = true;
             _menuBar.EditMenu.DropDownItems.Add(new ToolStripSeparator());
             _menuItemCut = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Cut"), Keys.Control | Keys.X, (s, e) => DoCut());
             _menuItemCopy = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Copy"), Keys.Control | Keys.C, (s, e) => DoCopy());
+            var copyMdItem = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.CopyMarkdown"), Keys.None, (s, e) => DoCopyMarkdown());
+            copyMdItem.ShortcutKeyDisplayString = "Ctrl+Shift+C";
+            copyMdItem.ShowShortcutKeys = true;
             _menuItemPaste = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Paste"), Keys.Control | Keys.V, (s, e) => DoPaste());
             _menuItemDelete = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Delete"), Keys.Delete, (s, e) => CurrentDocument?.ClearCells(_grid.GetSelectedCells()));
             _menuBar.EditMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -245,21 +301,37 @@ namespace CellMemo.UI
             _menuItemRowHeight = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.RowHeight"), Keys.None, (s, e) => _grid.PromptSetRowHeight());
             _menuItemColWidth = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.ColWidth"), Keys.None, (s, e) => _grid.PromptSetColumnWidth());
             _menuBar.EditMenu.DropDownItems.Add(new ToolStripSeparator());
-            AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Find"), Keys.Control | Keys.F, (s, e) => ShowFindReplace(replace: false));
-
-            _menuBar.EditMenu.DropDownOpening += (s, e) => UpdateEditMenuState();
+            _menuItemSortAsc = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.SortAsc"), Keys.None, (s, e) => _grid.SortSelectedByActiveColumn(true));
+            _menuItemSortDesc = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.SortDesc"), Keys.None, (s, e) => _grid.SortSelectedByActiveColumn(false));
+            _menuBar.EditMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.FindOnly"), Keys.Control | Keys.F, (s, e) => ShowFindReplace(replace: false));
+            var replaceItem = AddMenuItem(_menuBar.EditMenu, loc.Get("Menu.Edit.Replace"), Keys.None, (s, e) => ShowFindReplace(replace: true));
+            replaceItem.ShortcutKeyDisplayString = "Ctrl+H";
+            replaceItem.ShowShortcutKeys = true;
 
             // View メニュー
             AddMenuItem(_menuBar.ViewMenu, loc.Get("Menu.View.ZoomIn"), Keys.Control | Keys.Oemplus, (s, e) => _grid.Zoom += 0.1f);
             AddMenuItem(_menuBar.ViewMenu, loc.Get("Menu.View.ZoomOut"), Keys.Control | Keys.OemMinus, (s, e) => _grid.Zoom -= 0.1f);
             AddMenuItem(_menuBar.ViewMenu, loc.Get("Menu.View.ResetZoom"), Keys.Control | Keys.D0, (s, e) => _grid.Zoom = 1.0f);
             _menuBar.ViewMenu.DropDownItems.Add(new ToolStripSeparator());
+            _menuItemShowFormulaBar = AddMenuItem(_menuBar.ViewMenu, loc.Get("Menu.View.ShowFormulaBar"), Keys.None, (s, e) =>
+            {
+                _formulaBar.Visible = !_formulaBar.Visible;
+                _menuItemShowFormulaBar.Checked = _formulaBar.Visible;
+                _settingsService.CurrentSettings.ShowFormulaBar = _formulaBar.Visible;
+                _ = _settingsService.SaveSettingsAsync();
+                UpdateLayoutPositions();
+                _grid.Invalidate();
+            });
+            _menuItemShowFormulaBar.Checked = _formulaBar.Visible;
+
             var freezeItem = AddMenuItem(_menuBar.ViewMenu, loc.Get("Menu.View.FreezeTopRow"), Keys.None, (s, e) =>
             {
                 _grid.FreezeTopRow = !_grid.FreezeTopRow;
                 if (s is ToolStripMenuItem mi) mi.Checked = _grid.FreezeTopRow;
                 _grid.Invalidate();
             });
+            freezeItem.Checked = _grid.FreezeTopRow;
 
             // Formulas メニュー
             AddMenuItem(_menuBar.FormulasMenu, loc.Get("Menu.Formulas.Sum"), Keys.Alt | Keys.Shift | Keys.Oemplus, (s, e) => InsertAutoFormula("SUM"));
@@ -270,6 +342,8 @@ namespace CellMemo.UI
             _menuBar.FormulasMenu.DropDownItems.Add(new ToolStripSeparator());
             AddMenuItem(_menuBar.FormulasMenu, loc.Get("Menu.Formulas.EvaluateToValue"), Keys.None, (s, e) => CurrentDocument?.EvaluateSelectionToValue(_grid.GetSelectedCells()));
             AddMenuItem(_menuBar.FormulasMenu, loc.Get("Menu.Formulas.CopySum"), Keys.None, (s, e) => CopySumToClipboard());
+
+            UpdateUndoRedoMenuState();
         }
 
         private void UpdateEditMenuState()
@@ -307,6 +381,8 @@ namespace CellMemo.UI
                 _menuItemDeleteCol.Enabled = false;
                 _menuItemRowHeight.Enabled = false;
                 _menuItemColWidth.Enabled = false;
+                _menuItemSortAsc.Enabled = false;
+                _menuItemSortDesc.Enabled = false;
             }
             else
             {
@@ -319,6 +395,14 @@ namespace CellMemo.UI
                 _menuItemDeleteCol.Enabled = true;
                 _menuItemRowHeight.Enabled = true;
                 _menuItemColWidth.Enabled = true;
+                _menuItemSortAsc.Enabled = true;
+                _menuItemSortDesc.Enabled = true;
+            }
+
+            if (selType == VirtualGridControl.GridSelectionType.Rows || selType == VirtualGridControl.GridSelectionType.Columns)
+            {
+                _menuItemSortAsc.Enabled = true;
+                _menuItemSortDesc.Enabled = true;
             }
 
             _menuItemUndo.Enabled = CurrentDocument?.UndoRedo.CanUndo ?? false;
@@ -338,20 +422,66 @@ namespace CellMemo.UI
 
         private SheetDocument? CurrentDocument => (_currentTabIndex >= 0 && _currentTabIndex < _tabs.Count) ? _tabs[_currentTabIndex] : null;
 
+        private static (Encoding encoding, bool hasBom) ResolveEncodingFromName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return (new UTF8Encoding(false), false);
+
+            if (name.Contains("BOM", StringComparison.OrdinalIgnoreCase))
+                return (new UTF8Encoding(true), true);
+            if (name.Contains("932", StringComparison.OrdinalIgnoreCase) || name.Contains("Shift", StringComparison.OrdinalIgnoreCase))
+                return (Encoding.GetEncoding(932), false);
+            if (name.Contains("16", StringComparison.OrdinalIgnoreCase) || name.Contains("unicode", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isBe = name.Contains("BE", StringComparison.OrdinalIgnoreCase) || name.Contains("big", StringComparison.OrdinalIgnoreCase) || name.Contains("FFFE", StringComparison.OrdinalIgnoreCase);
+                return (isBe ? Encoding.BigEndianUnicode : Encoding.Unicode, true);
+            }
+            return (new UTF8Encoding(false), false);
+        }
+
         public void AddNewTab(string? title = null)
         {
             title ??= $"Memo{_tabs.Count + 1}";
-            var doc = new SheetDocument(title);
+            var settings = _settingsService.CurrentSettings;
+            var (enc, hasBom) = ResolveEncodingFromName(settings.DefaultEncoding);
+            var doc = new SheetDocument(title)
+            {
+                Encoding = enc,
+                HasBom = hasBom,
+                LineEnding = string.IsNullOrWhiteSpace(settings.DefaultLineEnding) ? "CRLF" : settings.DefaultLineEnding
+            };
             _tabs.Add(doc);
             SwitchToTab(_tabs.Count - 1);
+        }
+
+        public void ReorderTab(int fromIndex, int toIndex)
+        {
+            if (fromIndex < 0 || fromIndex >= _tabs.Count || toIndex < 0 || toIndex >= _tabs.Count || fromIndex == toIndex)
+                return;
+
+            var doc = _tabs[fromIndex];
+            _tabs.RemoveAt(fromIndex);
+            _tabs.Insert(toIndex, doc);
+            _currentTabIndex = toIndex;
+            _titleBar.SetTabs(_tabs, _currentTabIndex);
         }
 
         public void SwitchToTab(int index)
         {
             if (index < 0 || index >= _tabs.Count) return;
 
+            if (_subscribedDoc != null)
+            {
+                _subscribedDoc.DocumentChanged -= OnCurrentDocumentChanged;
+                _subscribedDoc.UndoRedo.StateChanged -= OnCurrentUndoRedoStateChanged;
+            }
+
             _currentTabIndex = index;
             var doc = _tabs[index];
+            _subscribedDoc = doc;
+            _subscribedDoc.DocumentChanged += OnCurrentDocumentChanged;
+            _subscribedDoc.UndoRedo.StateChanged += OnCurrentUndoRedoStateChanged;
+
             _grid.SetDocument(doc);
             _titleBar.SetTabs(_tabs, _currentTabIndex);
 
@@ -359,6 +489,121 @@ namespace CellMemo.UI
             _statusBar.UpdateLineEnding(doc.LineEnding);
             _statusBar.UpdateEncoding(doc.Encoding.WebName, doc.HasBom);
             UpdateStatusStats();
+            UpdateUndoRedoMenuState();
+            UpdateFormulaBar();
+        }
+
+        private void UpdateFormulaBar()
+        {
+            if (_formulaBar == null) return;
+            var (start, end) = _grid.GetNormalizedSelection();
+            string addrText = (start == end)
+                ? _grid.ActiveCell.FormatAddress()
+                : $"{start.FormatAddress()}:{end.FormatAddress()}";
+            string rawText = CurrentDocument?.GetCellRawText(_grid.ActiveCell) ?? string.Empty;
+            _formulaBar.UpdateCellInfo(addrText, rawText);
+        }
+
+        private void OnCurrentDocumentChanged(object? sender, EventArgs e)
+        {
+            _titleBar.Invalidate();
+            UpdateStatusStats();
+            UpdateUndoRedoMenuState();
+            UpdateFormulaBar();
+        }
+
+        private void OnCurrentUndoRedoStateChanged(object? sender, EventArgs e)
+        {
+            UpdateUndoRedoMenuState();
+        }
+
+        private void PerformUndo()
+        {
+            var doc = CurrentDocument;
+            if (doc == null) return;
+            if (_grid.IsEditing) _grid.EndEdit(commit: true);
+            if (!doc.UndoRedo.CanUndo) return;
+
+            doc.UndoRedo.Undo(doc);
+            _grid.Invalidate();
+            _grid.Update();
+            _titleBar.Invalidate();
+            UpdateStatusStats();
+            UpdateUndoRedoMenuState();
+        }
+
+        private void PerformRedo()
+        {
+            var doc = CurrentDocument;
+            if (doc == null) return;
+            if (_grid.IsEditing) _grid.EndEdit(commit: true);
+            if (!doc.UndoRedo.CanRedo) return;
+
+            doc.UndoRedo.Redo(doc);
+            _grid.Invalidate();
+            _grid.Update();
+            _titleBar.Invalidate();
+            UpdateStatusStats();
+            UpdateUndoRedoMenuState();
+        }
+
+        private void UpdateUndoRedoMenuState()
+        {
+            if (_menuItemUndo != null) _menuItemUndo.Enabled = CurrentDocument?.UndoRedo.CanUndo ?? false;
+            if (_menuItemRedo != null) _menuItemRedo.Enabled = CurrentDocument?.UndoRedo.CanRedo ?? false;
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if ((_findReplaceBar.Visible && _findReplaceBar.ContainsFocus) ||
+                (_formulaBar.Visible && _formulaBar.HasInputFocus))
+            {
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+
+            if (keyData == (Keys.Control | Keys.Z))
+            {
+                if (_grid.IsEditing)
+                {
+                    _grid.HandleInlineEditUndo();
+                    return true;
+                }
+                PerformUndo();
+                return true;
+            }
+
+            if (keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z))
+            {
+                if (_grid.IsEditing)
+                {
+                    return true;
+                }
+                PerformRedo();
+                return true;
+            }
+
+            if (keyData == (Keys.Control | Keys.H))
+            {
+                ShowFindReplace(replace: true);
+                return true;
+            }
+
+            if (keyData == (Keys.Control | Keys.F))
+            {
+                ShowFindReplace(replace: false);
+                return true;
+            }
+
+            if (keyData == (Keys.Control | Keys.Shift | Keys.C))
+            {
+                if (!_grid.IsEditing)
+                {
+                    DoCopyMarkdown();
+                    return true;
+                }
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         public void CloseTab(int index)
@@ -443,6 +688,96 @@ namespace CellMemo.UI
             }
         }
 
+        private void PopulateRecentFilesMenu()
+        {
+            if (_menuRecentFiles == null) return;
+            _menuRecentFiles.DropDownItems.Clear();
+
+            var recent = _settingsService.CurrentSettings.RecentFiles;
+            if (recent == null || recent.Count == 0)
+            {
+                var emptyItem = new ToolStripMenuItem(_loc.Get("Menu.File.RecentEmpty"))
+                {
+                    Enabled = false
+                };
+                _menuRecentFiles.DropDownItems.Add(emptyItem);
+                return;
+            }
+
+            for (int i = 0; i < recent.Count; i++)
+            {
+                string path = recent[i];
+                string fileName = Path.GetFileName(path);
+                string label = $"{i + 1}: {fileName}";
+                var item = new ToolStripMenuItem(label)
+                {
+                    ToolTipText = path
+                };
+                string targetPath = path;
+                item.Click += async (s, e) =>
+                {
+                    if (File.Exists(targetPath))
+                    {
+                        await OpenFileAsync(targetPath);
+                    }
+                    else
+                    {
+                        MessageBox.Show(_loc.Get("Dialog.ErrorTitle") + $": {targetPath}", _loc.Get("Dialog.ErrorTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        _settingsService.CurrentSettings.RecentFiles.Remove(targetPath);
+                        _ = _settingsService.SaveSettingsAsync();
+                    }
+                };
+                _menuRecentFiles.DropDownItems.Add(item);
+            }
+
+            _menuRecentFiles.DropDownItems.Add(new ToolStripSeparator());
+            var clearItem = new ToolStripMenuItem(_loc.Get("Menu.File.ClearRecent"));
+            clearItem.Click += (s, e) =>
+            {
+                _settingsService.CurrentSettings.RecentFiles.Clear();
+                _ = _settingsService.SaveSettingsAsync();
+            };
+            _menuRecentFiles.DropDownItems.Add(clearItem);
+        }
+
+        private void AddRecentFile(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+            string fullPath = Path.GetFullPath(filePath);
+            var list = _settingsService.CurrentSettings.RecentFiles;
+            list.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
+            list.Insert(0, fullPath);
+            if (list.Count > 10)
+            {
+                list.RemoveRange(10, list.Count - 10);
+            }
+            _ = _settingsService.SaveSettingsAsync();
+        }
+
+        protected override void OnDragEnter(DragEventArgs e)
+        {
+            base.OnDragEnter(e);
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+            {
+                e.Effect = DragDropEffects.Copy;
+            }
+        }
+
+        protected override async void OnDragDrop(DragEventArgs e)
+        {
+            base.OnDragDrop(e);
+            if (e.Data?.GetData(DataFormats.FileDrop) is string[] files)
+            {
+                foreach (string file in files)
+                {
+                    if (File.Exists(file))
+                    {
+                        await OpenFileAsync(file);
+                    }
+                }
+            }
+        }
+
         // ==========================================
         // ファイル I/O
         // ==========================================
@@ -454,6 +789,7 @@ namespace CellMemo.UI
                 if (string.Equals(_tabs[i].FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                 {
                     SwitchToTab(i);
+                    AddRecentFile(filePath);
                     return;
                 }
             }
@@ -475,6 +811,8 @@ namespace CellMemo.UI
                     _tabs.Add(doc);
                     SwitchToTab(_tabs.Count - 1);
                 }
+
+                AddRecentFile(filePath);
             }
             catch (Exception ex)
             {
@@ -523,6 +861,7 @@ namespace CellMemo.UI
                 doc.Title = Path.GetFileName(targetPath);
                 doc.IsDirty = false;
                 _titleBar.Invalidate();
+                AddRecentFile(targetPath);
             }
             catch (IOException)
             {
@@ -557,6 +896,19 @@ namespace CellMemo.UI
             }
 
             Clipboard.SetText(sb.ToString());
+        }
+
+        private void DoCopyMarkdown()
+        {
+            var doc = CurrentDocument;
+            if (doc == null) return;
+
+            var (start, end) = _grid.GetNormalizedSelection();
+            string md = CsvTsvSerializer.FormatAsMarkdownTable(doc, start, end);
+            if (!string.IsNullOrEmpty(md))
+            {
+                Clipboard.SetText(md);
+            }
         }
 
         private void DoCut()
@@ -689,7 +1041,8 @@ namespace CellMemo.UI
         // ==========================================
         private void ShowFindReplace(bool replace)
         {
-            _findReplaceBar.Location = new Point(Width - _findReplaceBar.Width - 20, _titleBar.Height + _menuBar.Height + 10);
+            int formulaH = _formulaBar.Visible ? 28 : 0;
+            _findReplaceBar.Location = new Point(Math.Max(10, Width - _findReplaceBar.Width - 20), _titleBar.Height + _menuBar.Height + formulaH + 10);
             _findReplaceBar.ShowBar(replace);
         }
 
@@ -805,7 +1158,10 @@ namespace CellMemo.UI
                 {
                     _loc.SetLanguage(_settingsService.CurrentSettings.Language);
                     _menuBar.UpdateLabels();
+                    _formulaBar.UpdateLabels();
                     _findReplaceBar.UpdateLabels();
+                    SetupMenuItems();
+                    SwitchToTab(_currentTabIndex);
                 }
 
                 if (dlg.IsThemeChanged || dlg.IsFontChanged)
@@ -824,6 +1180,7 @@ namespace CellMemo.UI
 
             _titleBar.SetTheme(_theme);
             _menuBar.SetTheme(_theme);
+            _formulaBar.SetTheme(_theme);
             _grid.SetTheme(_theme);
             _statusBar.SetTheme(_theme);
             _findReplaceBar.SetTheme(_theme);
@@ -999,13 +1356,15 @@ namespace CellMemo.UI
                 _tabs.Clear();
                 foreach (var tabData in tabList)
                 {
+                    var (enc, hasBom) = ResolveEncodingFromName(tabData.EncodingName);
                     var doc = new SheetDocument(tabData.Title)
                     {
                         Id = Guid.TryParse(tabData.Id, out var gid) ? gid : Guid.NewGuid(),
                         FilePath = tabData.FilePath,
                         IsDirty = tabData.IsDirty,
                         LineEnding = tabData.LineEnding,
-                        HasBom = tabData.HasBom
+                        Encoding = enc,
+                        HasBom = tabData.HasBom || hasBom
                     };
 
                     foreach (var kvp in tabData.Cells)
@@ -1025,6 +1384,11 @@ namespace CellMemo.UI
 
                 int active = Math.Clamp(manifest.ActiveTabIndex, 0, _tabs.Count - 1);
                 SwitchToTab(active);
+                var activeData = tabList[active];
+                if (activeData.ActiveRow >= 1 && activeData.ActiveCol >= 1)
+                {
+                    _grid.ActiveCell = new CellAddress(activeData.ActiveRow, activeData.ActiveCol);
+                }
             }
             else
             {

@@ -157,6 +157,79 @@ namespace CellMemo.Services
         }
     }
 
+    public class DimensionChangeCommand : IUndoableCommand
+    {
+        public string Description { get; }
+        private readonly bool _isColumn;
+        private readonly Dictionary<int, int?> _oldSizes;
+        private readonly Dictionary<int, int?> _newSizes;
+
+        public DimensionChangeCommand(
+            string description,
+            bool isColumn,
+            Dictionary<int, int?> oldSizes,
+            Dictionary<int, int?> newSizes)
+        {
+            Description = description;
+            _isColumn = isColumn;
+            _oldSizes = oldSizes;
+            _newSizes = newSizes;
+        }
+
+        public void Undo(SheetDocument doc) => ApplySizes(doc, _oldSizes);
+
+        public void Redo(SheetDocument doc) => ApplySizes(doc, _newSizes);
+
+        private void ApplySizes(SheetDocument doc, Dictionary<int, int?> sizes)
+        {
+            var dict = _isColumn ? doc.CustomColumnWidths : doc.CustomRowHeights;
+            foreach (var kvp in sizes)
+            {
+                if (kvp.Value.HasValue)
+                {
+                    dict[kvp.Key] = kvp.Value.Value;
+                }
+                else
+                {
+                    dict.Remove(kvp.Key);
+                }
+            }
+            doc.IsDirty = true;
+        }
+    }
+
+    public class CompositeUndoCommand : IUndoableCommand
+    {
+        public string Description { get; }
+        private readonly IReadOnlyList<IUndoableCommand> _commands;
+
+        public CompositeUndoCommand(string description, IReadOnlyList<IUndoableCommand> commands)
+        {
+            Description = description;
+            _commands = commands;
+        }
+
+        public void Undo(SheetDocument doc)
+        {
+            for (int i = _commands.Count - 1; i >= 0; i--)
+            {
+                _commands[i].Undo(doc);
+            }
+            doc.RecalculateAllFormulas();
+            doc.IsDirty = true;
+        }
+
+        public void Redo(SheetDocument doc)
+        {
+            for (int i = 0; i < _commands.Count; i++)
+            {
+                _commands[i].Redo(doc);
+            }
+            doc.RecalculateAllFormulas();
+            doc.IsDirty = true;
+        }
+    }
+
     public class UndoRedoManager
     {
         private const int MaxHistory = 100;
@@ -186,6 +259,7 @@ namespace CellMemo.Services
             _undoList.RemoveAt(_undoList.Count - 1);
             cmd.Undo(doc);
             _redoList.Add(cmd);
+            doc.NotifyDocumentChanged();
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -196,6 +270,7 @@ namespace CellMemo.Services
             _redoList.RemoveAt(_redoList.Count - 1);
             cmd.Redo(doc);
             _undoList.Add(cmd);
+            doc.NotifyDocumentChanged();
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
 

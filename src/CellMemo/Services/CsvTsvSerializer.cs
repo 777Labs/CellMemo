@@ -309,5 +309,64 @@ namespace CellMemo.Services
 
             return $"\"{field.Replace("\"", "\"\"")}\"";
         }
+
+        /// <summary>
+        /// 指定範囲のセル内容を GitHub Flavored Markdown のテーブル形式へ変換する。
+        /// </summary>
+        public static string FormatAsMarkdownTable(SheetDocument doc, CellAddress start, CellAddress end)
+        {
+            int r1 = Math.Max(1, Math.Min(start.Row, end.Row));
+            int r2 = Math.Max(start.Row, end.Row);
+            int c1 = Math.Max(1, Math.Min(start.Col, end.Col));
+            int c2 = Math.Max(start.Col, end.Col);
+
+            var (maxR, maxC) = doc.GetDimensions();
+            if (r2 >= doc.DisplayRows) r2 = Math.Max(r1, maxR);
+            if (c2 >= doc.DisplayCols) c2 = Math.Max(c1, maxC);
+
+            var sb = new StringBuilder();
+
+            // 1行目（ヘッダー行）
+            AppendMarkdownRow(sb, doc, r1, c1, c2);
+
+            // 区切り線行
+            sb.Append('|');
+            for (int c = c1; c <= c2; c++)
+            {
+                sb.Append(" --- |");
+            }
+            sb.AppendLine();
+
+            // 2行目以降（データ行）
+            for (int r = r1 + 1; r <= r2; r++)
+            {
+                AppendMarkdownRow(sb, doc, r, c1, c2);
+            }
+
+            return sb.ToString().TrimEnd('\r', '\n');
+        }
+
+        private static void AppendMarkdownRow(StringBuilder sb, SheetDocument doc, int row, int startCol, int endCol)
+        {
+            sb.Append('|');
+            for (int c = startCol; c <= endCol; c++)
+            {
+                string raw = doc.GetCellText(new CellAddress(row, c));
+                string escaped = EscapeMarkdownCell(raw);
+                sb.Append(' ').Append(escaped).Append(" |");
+            }
+            sb.AppendLine();
+        }
+
+        private static string EscapeMarkdownCell(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            return text
+                .Replace("\\", "\\\\")
+                .Replace("|", "\\|")
+                .Replace("\r\n", "<br>")
+                .Replace("\n", "<br>")
+                .Replace("\r", "<br>");
+        }
     }
 }

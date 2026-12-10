@@ -30,11 +30,13 @@ namespace CellMemo.UI.Controls
 
         private Point _dragStartPoint = Point.Empty;
         private bool _isTabPressed = false;
+        private bool _isReorderingTab = false;
 
         public event EventHandler<int>? TabSelected;
         public event EventHandler<int>? TabCloseRequested;
         public event EventHandler? NewTabRequested;
         public event EventHandler<int>? TabTitleDoubleClicked;
+        public event EventHandler<(int fromIndex, int toIndex)>? TabReordered;
 
         public TitleTabBarControl(ThemePalette theme)
         {
@@ -294,14 +296,49 @@ namespace CellMemo.UI.Controls
         {
             base.OnMouseMove(e);
 
-            // タブをドラッグしてウィンドウを移動
+            // タブの横ドラッグで並び替え、または縦ドラッグ（単一タブ含む）でウィンドウ移動
             if (_isTabPressed && e.Button == MouseButtons.Left)
             {
-                int dx = Math.Abs(e.X - _dragStartPoint.X);
-                int dy = Math.Abs(e.Y - _dragStartPoint.Y);
-                if (dx > 4 || dy > 4)
+                int dx = e.X - _dragStartPoint.X;
+                int dy = e.Y - _dragStartPoint.Y;
+
+                if (_isReorderingTab || (_tabs.Count >= 2 && Math.Abs(dx) > 8 && Math.Abs(dx) >= Math.Abs(dy)))
+                {
+                    _isReorderingTab = true;
+                    Capture = true;
+
+                    var reorderRects = GetTabRectangles();
+                    int targetIdx = -1;
+                    for (int i = 0; i < reorderRects.Count; i++)
+                    {
+                        if (e.X >= reorderRects[i].X && e.X <= reorderRects[i].Right)
+                        {
+                            targetIdx = i;
+                            break;
+                        }
+                    }
+
+                    if (targetIdx >= 0 && targetIdx != _selectedTabIndex)
+                    {
+                        bool movedEnough = targetIdx > _selectedTabIndex
+                            ? e.X >= reorderRects[targetIdx].X + 12
+                            : e.X <= reorderRects[targetIdx].Right - 12;
+
+                        if (movedEnough)
+                        {
+                            int fromIdx = _selectedTabIndex;
+                            _selectedTabIndex = targetIdx;
+                            TabReordered?.Invoke(this, (fromIdx, targetIdx));
+                            _dragStartPoint = e.Location;
+                        }
+                    }
+                    return;
+                }
+
+                if (Math.Abs(dy) > 8 || (_tabs.Count <= 1 && Math.Abs(dx) > 6))
                 {
                     _isTabPressed = false;
+                    _isReorderingTab = false;
                     Form? form = FindForm();
                     if (form != null)
                     {
@@ -447,6 +484,8 @@ namespace CellMemo.UI.Controls
         {
             base.OnMouseUp(e);
             _isTabPressed = false;
+            _isReorderingTab = false;
+            Capture = false;
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)

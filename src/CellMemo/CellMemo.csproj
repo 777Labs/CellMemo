@@ -16,7 +16,7 @@
     <Product>CellMemo</Product>
     <Company>777Labs</Company>
     <Title>CellMemo</Title>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
 
     <!-- インストーラー配布（展開形式）最適化設定 -->
     <PublishSingleFile>false</PublishSingleFile>
