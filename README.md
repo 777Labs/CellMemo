@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/badge/Release-v1.0.0-238636?style=flat-square)](https://github.com/777Labs/CellMemo/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](https://github.com/777Labs/CellMemo)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-Freeware-blue?style=flat-square)](LICENSE)
 
 [📥 最新版をダウンロード (Releases)](https://github.com/777Labs/CellMemo/releases/latest)
 
@@ -117,9 +117,9 @@ cmd /c "build.bat"
 
 ---
 
-## 📄 ライセンス
+## 📄 利用規約・ライセンス
 
-本ソフトウェアは **MIT License** のもとで公開されています。
+本ソフトウェアは **無料（フリーウェア）** として提供されています。個人利用・商用利用を問わず、どなたでも無償でご利用いただけます。
 詳細については [LICENSE](LICENSE) をご確認ください。
 
 ---
