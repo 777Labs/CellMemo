@@ -14,14 +14,15 @@
     <AssemblyName>CellMemo</AssemblyName>
     <RootNamespace>CellMemo</RootNamespace>
     <Product>CellMemo</Product>
+    <Company>777Labs</Company>
     <Title>CellMemo</Title>
     <Version>1.0.0</Version>
 
-    <!-- 単一ファイル・スタンドアロン最適化設定 -->
-    <PublishSingleFile>true</PublishSingleFile>
+    <!-- インストーラー配布（展開形式）最適化設定 -->
+    <PublishSingleFile>false</PublishSingleFile>
     <SelfContained>true</SelfContained>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile Condition="'$(PublishSingleFile)' == 'true'">true</EnableCompressionInSingleFile>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 

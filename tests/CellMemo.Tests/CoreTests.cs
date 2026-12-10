@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Forms;
 using CellMemo.Models;
 using CellMemo.Services;
@@ -274,6 +276,78 @@ namespace CellMemo.Tests
             var colMenu = grid.BuildContextMenu();
             Assert.DoesNotContain(colMenu.Items.OfType<ToolStripMenuItem>(), i => i.Text == "行の高さ...");
             Assert.Contains(colMenu.Items.OfType<ToolStripMenuItem>(), i => i.Text == "列の幅...");
+        }
+
+        [Fact]
+        public void AppPaths_Uses777LabsDirectory_AndMigratesLegacyData()
+        {
+            var defaultPaths = new AppPaths();
+            Assert.EndsWith(Path.Combine("777Labs", "CellMemo"), defaultPaths.UserDataDirectory);
+            Assert.False(defaultPaths.UserDataDirectory.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase));
+
+            string tempRoot = Path.Combine(Path.GetTempPath(), "CellMemo_AppPathsTest_" + Guid.NewGuid().ToString("N"));
+            string legacyDir = Path.Combine(tempRoot, "Legacy", "CellMemo");
+            string legacySessionDir = Path.Combine(legacyDir, "session");
+            string newDir = Path.Combine(tempRoot, "New", "777Labs", "CellMemo");
+
+            try
+            {
+                Directory.CreateDirectory(legacySessionDir);
+
+                var legacySettings = new AppSettings
+                {
+                    Theme = "Dark",
+                    Language = "en-US"
+                };
+                File.WriteAllText(
+                    Path.Combine(legacyDir, "settings.json"),
+                    JsonSerializer.Serialize(legacySettings));
+
+                var legacyManifest = new SessionManifest
+                {
+                    ActiveTabIndex = 0,
+                    Tabs = new List<TabManifestEntry>
+                    {
+                        new() { Id = "tab-1", Title = "MigratedSheet" }
+                    }
+                };
+                File.WriteAllText(
+                    Path.Combine(legacySessionDir, "session_manifest.json"),
+                    JsonSerializer.Serialize(legacyManifest));
+
+                var legacyTab = new TabSessionData
+                {
+                    Id = "tab-1",
+                    Title = "MigratedSheet",
+                    Cells = new Dictionary<string, string> { ["A1"] = "Hello 777Labs" }
+                };
+                File.WriteAllText(
+                    Path.Combine(legacySessionDir, "tab_tab-1.json"),
+                    JsonSerializer.Serialize(legacyTab));
+
+                var paths = new AppPaths(newDir, legacyDir);
+                var settingsService = new SettingsService(paths);
+                settingsService.LoadSettingsSync();
+                var (manifest, tabs) = settingsService.LoadSessionSync();
+
+                Assert.True(File.Exists(paths.SettingsFilePath));
+                Assert.True(File.Exists(paths.SessionManifestPath));
+                Assert.Equal("Dark", settingsService.CurrentSettings.Theme);
+                Assert.Equal("en-US", settingsService.CurrentSettings.Language);
+                Assert.NotNull(manifest);
+                Assert.Equal(0, manifest!.ActiveTabIndex);
+                Assert.Single(manifest.Tabs);
+                Assert.Equal("tab-1", manifest.Tabs[0].Id);
+                Assert.Single(tabs);
+                Assert.Equal("Hello 777Labs", tabs[0].Cells["A1"]);
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
         }
     }
 }

@@ -22,31 +22,18 @@ namespace CellMemo.Services
 
         public AppSettings CurrentSettings { get; private set; } = new();
 
-        public SettingsService()
+        public SettingsService(AppPaths? paths = null)
         {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string primaryDir = Path.Combine(localAppData, "CellMemo");
+            var appPaths = paths ?? new AppPaths();
+            appPaths.MigrateFromLegacyIfNeeded();
+            appPaths.EnsureUserDirectories();
 
-            try
-            {
-                Directory.CreateDirectory(primaryDir);
-                _baseDir = primaryDir;
-            }
-            catch
-            {
-                // ポータブルフォールバック
-                _baseDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "portable_data");
-                Directory.CreateDirectory(_baseDir);
-            }
-
-            _settingsPath = Path.Combine(_baseDir, "settings.json");
-            _sessionDir = Path.Combine(_baseDir, "session");
-            _manifestPath = Path.Combine(_sessionDir, "session_manifest.json");
-            _logDir = Path.Combine(_baseDir, "logs");
-            _logPath = Path.Combine(_logDir, "error.log");
-
-            Directory.CreateDirectory(_sessionDir);
-            Directory.CreateDirectory(_logDir);
+            _baseDir = appPaths.UserDataDirectory;
+            _settingsPath = appPaths.SettingsFilePath;
+            _sessionDir = appPaths.SessionDirectory;
+            _manifestPath = appPaths.SessionManifestPath;
+            _logDir = appPaths.LogsDirectory;
+            _logPath = appPaths.ErrorLogPath;
         }
 
         public void LoadSettingsSync()

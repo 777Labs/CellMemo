@@ -2,6 +2,7 @@
 [Bb]in/
 [Oo]bj/
 publish/
+dist/
 dist-repo/
 
 # User-specific files
